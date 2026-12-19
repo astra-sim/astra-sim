@@ -5,6 +5,7 @@ LICENSE file in the root directory of this source tree.
 
 #include "astra-sim/system/Sys.hh"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 
@@ -756,11 +757,12 @@ DataSet* Sys::generate_collective(
                  InterDimensionScheduling::OfflineGreedy &&
              inter_dimension_scheduling !=
                  InterDimensionScheduling::OfflineGreedyFlex)) {
-            if (chunk_size > size) {
-                size = 0;
-            } else {
-                size -= chunk_size;
+            const auto consumed = std::min(size, chunk_size);
+            if (collective_type == ComType::All_Gather) {
+                // AllGather forwards the whole chunk, including a shorter tail.
+                chunk_size = consumed;
             }
+            size -= consumed;
         }
         remain_size = chunk_size;
         list<CollectivePhase> vect;
@@ -1008,10 +1010,14 @@ CollectivePhase Sys::generate_collective_phase(
 
 uint64_t Sys::determine_chunk_size(uint64_t& size, ComType type) {
     uint64_t chunk_size = size / preferred_dataset_splits;
+    if (type == ComType::All_Gather) {
+        // Make progress even when there are fewer bytes than requested splits.
+        return std::max<uint64_t>(1, chunk_size);
+    }
     // We want the collective size to have minimum size, otherwise, there is a
     // possibility of size overflow due to further dividing it to more
     // fine-grained messages
-    if (type != ComType::All_Gather && this->total_nodes > chunk_size) {
+    if (this->total_nodes > chunk_size) {
         chunk_size = this->total_nodes;
         size = preferred_dataset_splits * chunk_size;
     }
